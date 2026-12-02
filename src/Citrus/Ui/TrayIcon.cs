@@ -128,11 +128,12 @@ internal sealed class TrayIcon : IDisposable
     {
         if (result.Target.Engine == Core.ConversionEngine.CopyPath)
         {
+            var what = result.Target.Id == Core.FormatCatalog.CopyFolder.Id ? "폴더 경로" : "경로";
             Notify(
-                result.Failed > 0 ? "경로 복사 실패" : "경로 복사",
+                result.Failed > 0 ? $"{what} 복사 실패" : $"{what} 복사",
                 result.Failed > 0 ? result.Files[0].Error ?? ""
                     : result.Files.Count == 1 ? result.Files[0].Source
-                    : $"경로 {result.Files.Count}개를 복사했습니다.",
+                    : $"{what} {result.Files.Count}개를 복사했습니다.",
                 result.Failed > 0 ? Forms.ToolTipIcon.Warning : Forms.ToolTipIcon.Info);
             return;
         }

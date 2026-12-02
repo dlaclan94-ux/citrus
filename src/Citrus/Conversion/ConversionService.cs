@@ -84,15 +84,18 @@ internal sealed class ConversionService
 
     /// <summary>
     /// 끌어 온 것의 전체 경로를 한 줄에 하나씩 클립보드에 넣는다.
+    /// 상위 폴더 복사(folder)면 그것이 들어 있는 폴더의 경로를, 같은 폴더는 한 번만 넣는다.
     /// 클립보드는 화면 스레드에서만 쓸 수 있어 await 전에 (메뉴에서 부른 그 자리에서) 한다.
     /// </summary>
     static BatchResult CopyPaths(IReadOnlyList<string> items, TargetFormat target)
     {
         var paths = items.Select(Path.GetFullPath).ToList();
+        if (target.Id == FormatCatalog.CopyFolder.Id)
+            paths = paths.Select(ParentFolder).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         try
         {
             System.Windows.Clipboard.SetText(string.Join("\r\n", paths));
-            AppLog.Write($"경로 복사: {paths.Count}개");
+            AppLog.Write($"{(target.Id == FormatCatalog.CopyFolder.Id ? "폴더 경로" : "경로")} 복사: {paths.Count}개");
             return new BatchResult(target, paths.Select(p => new FileResult(p, null, FileOutcome.Converted)).ToArray());
         }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
@@ -101,6 +104,10 @@ internal sealed class ConversionService
             return new BatchResult(target, paths.Select(p => new FileResult(p, null, FileOutcome.Failed, "클립보드를 쓸 수 없습니다. 잠시 뒤 다시 해 보세요")).ToArray());
         }
     }
+
+    /// <summary>파일·폴더가 들어 있는 폴더. 드라이브 맨 위(C:\)처럼 위가 없으면 그대로 둔다.</summary>
+    static string ParentFolder(string path) =>
+        Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(path)) ?? path;
 
     /// <summary>압축과 PDF 합치기는 파일마다가 아니라 끌어 온 것 전부를 결과 하나로 묶는다.</summary>
     async Task<BatchResult> CombineAsync(IReadOnlyList<string> items, TargetFormat target, CancellationToken cancel)

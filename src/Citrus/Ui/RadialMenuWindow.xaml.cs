@@ -383,6 +383,7 @@ public partial class RadialMenuWindow : Window
     static string IconOf(TargetFormat target) => target.Id switch
     {
         "path" => "",
+        "folder" => "",
         "csv" or "xlsx" or "srt" or "vtt" or "txt" => "",
         "zip" => "",
         "merge" => "",
