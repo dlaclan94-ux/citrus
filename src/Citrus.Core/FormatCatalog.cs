@@ -41,7 +41,7 @@ public enum ConversionEngine
     /// <summary>자막 SRT ↔ VTT, 글자만 TXT (SubtitleConverter)</summary>
     Subtitle,
 
-    /// <summary>끌어 온 파일·폴더의 전체 경로를 클립보드에</summary>
+    /// <summary>끌어 온 파일·폴더의 전체 경로(또는 그것이 들어 있는 폴더의 경로)를 클립보드에</summary>
     CopyPath,
 }
 
@@ -153,6 +153,9 @@ public static class FormatCatalog
     /// <summary>어떤 파일·폴더든 메뉴 마지막 칸에 나오는 경로 복사.</summary>
     public static readonly TargetFormat CopyPath = new("path", "경로", "", ConversionEngine.CopyPath, "복사");
 
+    /// <summary>경로 복사 옆, 메뉴 마지막 칸에 나오는 상위 폴더 경로 복사. 파일이 들어 있는 폴더의 경로를 복사한다.</summary>
+    public static readonly TargetFormat CopyFolder = new("folder", "폴더", "", ConversionEngine.CopyPath, "경로 복사");
+
     /// <summary>GIF 는 이미지이면서 짧은 영상이기도 해서 영상으로도 바꿀 수 있다.</summary>
     static readonly IReadOnlyList<TargetFormat> GifExtras =
     [
@@ -199,7 +202,7 @@ public static class FormatCatalog
     /// 여러 파일을 한꺼번에 끌어 왔을 때 원형 메뉴에 보여 줄 형식.
     /// 모든 파일이 바뀔 수 있는 형식만 남기고, 모든 파일이 이미 그 형식이면 뺀다.
     /// (JPG 와 PNG 를 같이 끌어 와 JPG 를 고르면 PNG 만 바뀌고 JPG 는 건너뛴다.)
-    /// 무엇을 끌어 오든 마지막 두 칸은 압축(ZIP) → 경로 복사다. 폴더가 섞이면 이 둘만 할 수 있다.
+    /// 무엇을 끌어 오든 마지막 세 칸은 압축(ZIP) → 경로 복사 → 상위 폴더 경로 복사다. 폴더가 섞이면 이 셋만 할 수 있다.
     /// PDF 만 여러 개면 합치기가 첫 칸에 붙는다.
     /// </summary>
     public static IReadOnlyList<TargetFormat> MenuTargets(IEnumerable<string> paths)
@@ -208,7 +211,7 @@ public static class FormatCatalog
         if (files.Count == 0)
             return [];
         if (files.Any(Directory.Exists))
-            return [Zip, CopyPath];
+            return [Zip, CopyPath, CopyFolder];
 
         IEnumerable<TargetFormat> common = TargetsFor(files[0]);
         foreach (var file in files.Skip(1))
@@ -219,8 +222,8 @@ public static class FormatCatalog
 
         var targets = common.Where(t => !files.All(f => IsSameFormat(f, t)));
         return files.Count > 1 && files.All(f => NormalizeExtension(Path.GetExtension(f)) == ".pdf")
-            ? [PdfMerge, .. targets, Zip, CopyPath]
-            : [.. targets, Zip, CopyPath];
+            ? [PdfMerge, .. targets, Zip, CopyPath, CopyFolder]
+            : [.. targets, Zip, CopyPath, CopyFolder];
     }
 
     /// <summary>원형 메뉴에서 고른 형식을 이 파일에 맞는 변환 방법으로 다시 찾는다.</summary>
