@@ -27,9 +27,9 @@ internal static class PdfPages
         // 파일은 직접 열고 다 쓰면 바로 닫는다. StorageFile 로 열면 Windows PDF 렌더러(PdfDocument)가
         // 닫는 방법이 없어 GC 가 돌 때까지 파일을 잡고 있으므로, 변환이 끝난 PDF 를 지우려 하면
         // "다른 프로그램에서 열려 있다" 며 지워지지 않았다. FileShare.Delete 로 여는 동안에도 지울 수 있게 한다.
-        using var file = new FileStream(Path.GetFullPath(source), FileMode.Open, FileAccess.Read,
+        using var sourceFile = new FileStream(Path.GetFullPath(source), FileMode.Open, FileAccess.Read,
             FileShare.ReadWrite | FileShare.Delete, 81920, FileOptions.Asynchronous | FileOptions.RandomAccess);
-        using var stream = file.AsRandomAccessStream();
+        using var stream = sourceFile.AsRandomAccessStream();
         PdfDocument pdf;
         try
         {
