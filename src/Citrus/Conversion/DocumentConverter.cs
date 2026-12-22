@@ -32,6 +32,9 @@ internal static class DocumentConverter
     // 글자가 깨진 PDF 를 다시 만드는 일은 이때까지만 한다. Limit 을 넘기면 이미 저장한 PDF 까지 잃는다
     static readonly TimeSpan ReprintLimit = TimeSpan.FromSeconds(150);
 
+    // 인쇄 중인 파일이 이만큼 커지지 않으면 멈춘 것으로 본다 (28쪽 문서는 보통 10초 안에 생긴다)
+    static readonly TimeSpan PrintStall = TimeSpan.FromSeconds(45);
+
     /// <returns>PDF 는 만들었지만 사람이 확인해야 할 점. 없으면 null.</returns>
     public static Task<string?> ConvertAsync(string source, string output, CancellationToken cancel) =>
         RunExclusiveAsync(() => Convert(source, output), cancel);
@@ -165,10 +168,10 @@ internal static class DocumentConverter
             return null;
 
         var fonts = string.Join(", ", saved.BrokenFonts);
-        var printed = Path.Combine(Path.GetTempPath(), $"citrus-{Guid.NewGuid():N}.pdf");
+        var attempts = new List<string>();
         try
         {
-            PrintToPdf(hwp, printed, clock);
+            string printed = PrintToPdf(hwp, attempts, clock);
             var again = PdfFontCheck.Inspect(printed);
             if (again.BrokenFonts.Count > 0)
                 throw new InvalidOperationException("다시 만든 PDF 도 글꼴이 깨져 있습니다");
@@ -187,30 +190,70 @@ internal static class DocumentConverter
         }
         finally
         {
-            ConversionService.TryDelete(printed);
+            foreach (var attempt in attempts)
+                ConversionService.TryDelete(attempt);
         }
     }
 
-    static void PrintToPdf(dynamic hwp, string path, Stopwatch clock)
+    /// <summary>
+    /// 임시 폴더에 인쇄해 다 만들어진 파일을 돌려준다. 드물게 인쇄가 멈추는 일이 있어, 한동안 진척이 없으면 한 번 더 한다.
+    /// </summary>
+    /// <param name="attempts">만들려고 한 임시 파일. 지우는 일은 부른 쪽이 한다.</param>
+    static string PrintToPdf(dynamic hwp, List<string> attempts, Stopwatch clock)
     {
         if (!System.Drawing.Printing.PrinterSettings.InstalledPrinters.Cast<string>().Contains(PdfPrinter))
             throw new InvalidOperationException($"{PdfPrinter} 프린터가 없습니다");
 
-        dynamic action = hwp.CreateAction("Print");
-        dynamic options = action.CreateSet();
-        action.GetDefault(options);
-        options.SetItem("PrintMethod", 0); // 0 = 모아 찍기 없이 한 장에 한 쪽
-        options.SetItem("PrinterName", PdfPrinter);
-        options.SetItem("FileName", path);
-        options.SetItem("PrintToFile", 1);
-        action.Execute(options);
-
-        // 인쇄는 Execute 가 끝난 뒤에도 뒤에서 이어진다
-        while (!IsFinishedPdf(path))
+        while (true)
         {
-            if (clock.Elapsed > ReprintLimit)
-                throw new TimeoutException("인쇄가 제때 끝나지 않았습니다");
-            Thread.Sleep(200);
+            var path = Path.Combine(Path.GetTempPath(), $"citrus-{Guid.NewGuid():N}.pdf");
+            attempts.Add(path);
+            StartPrint(hwp, path);
+
+            // 인쇄는 Execute 가 끝난 뒤에도 뒤에서 이어진다
+            var idle = Stopwatch.StartNew();
+            long size = 0;
+            while (attempts.Count > 1 || idle.Elapsed < PrintStall)
+            {
+                // 멈춘 줄 알았던 앞 인쇄가 늦게 끝날 수도 있어 둘 다 본다
+                if (attempts.Find(IsFinishedPdf) is { } finished)
+                    return finished;
+                if (clock.Elapsed > ReprintLimit)
+                    throw new TimeoutException("인쇄가 제때 끝나지 않았습니다");
+                var file = new FileInfo(path);
+                if (file.Exists && file.Length > size)
+                {
+                    size = file.Length;
+                    idle.Restart();
+                }
+                Thread.Sleep(200);
+            }
+            AppLog.Write("인쇄가 멈춘 것 같아 한 번 더 합니다");
+        }
+    }
+
+    static void StartPrint(dynamic hwp, string path)
+    {
+        dynamic? action = null;
+        dynamic? options = null;
+        try
+        {
+            action = hwp.CreateAction("Print");
+            options = action.CreateSet();
+            action.GetDefault(options);
+            options.SetItem("PrintMethod", 0); // 0 = 모아 찍기 없이 한 장에 한 쪽
+            options.SetItem("PrinterName", PdfPrinter);
+            options.SetItem("FileName", path);
+            options.SetItem("PrintToFile", 1);
+            action.Execute(options);
+        }
+        finally
+        {
+            // 놓지 않고 한글을 닫으면 한글이 닫히면서 오류로 꺼진다
+            if (options is not null)
+                Marshal.FinalReleaseComObject(options);
+            if (action is not null)
+                Marshal.FinalReleaseComObject(action);
         }
     }
 
