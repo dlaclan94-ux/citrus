@@ -180,11 +180,16 @@ internal sealed class TrayIcon : IDisposable
                 ? $" 실패: {reason}."
                 : $" {result.Failed}개 실패 — 기록 폴더의 citrus.log 를 확인하세요.";
         }
+        var warnings = result.Files.Where(f => f.Warning is not null).ToList();
+        if (warnings.Count > 0)
+            text += warnings.Count == 1
+                ? $" 확인 필요: {warnings[0].Warning}."
+                : $" {warnings.Count}개는 글자가 깨져 보일 수 있습니다 — 기록 폴더의 citrus.log 를 확인하세요.";
 
         Notify(
-            result.Failed > 0 ? "일부 변환 실패" : "변환 완료",
+            result.Failed > 0 ? "일부 변환 실패" : warnings.Count > 0 ? "변환 완료 (확인 필요)" : "변환 완료",
             text,
-            result.Failed > 0 ? Forms.ToolTipIcon.Warning : Forms.ToolTipIcon.Info,
+            result.Failed > 0 || warnings.Count > 0 ? Forms.ToolTipIcon.Warning : Forms.ToolTipIcon.Info,
             reveal: result.FirstOutput);
     }
 
