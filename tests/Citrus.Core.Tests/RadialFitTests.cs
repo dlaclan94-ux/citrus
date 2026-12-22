@@ -15,11 +15,14 @@ public class RadialFitTests
     }
 
     [Theory]
-    [InlineData(10)]
+    [InlineData(3)]
+    [InlineData(4)]
+    [InlineData(6)]
+    [InlineData(9)]
     [InlineData(11)]
     [InlineData(12)]
     [InlineData(13)]
-    public void Radial_layout_fits_every_slice(int count)
+    public void Label_and_icon_fit_every_slice(int count)
     {
         for (var i = 0; i < count; i++)
         {
@@ -29,9 +32,9 @@ public class RadialFitTests
     }
 
     [Fact]
-    public void Stacked_icon_overflows_side_slice_when_crowded()
+    public void Box_above_the_middle_overflows_a_narrow_side_slice()
     {
-        // 옆 조각의 아이콘: 4칸이면 들어가지만 13칸이면 위로 넘친다
+        // 옆 조각에서 위로 치우친 상자: 4칸이면 들어가지만 13칸이면 넘친다
         Assert.True(Fits(97, 1, 4, 15, 15, -18.5));
         Assert.False(Fits(97, 3, 13, 15, 15, -18.5));
     }

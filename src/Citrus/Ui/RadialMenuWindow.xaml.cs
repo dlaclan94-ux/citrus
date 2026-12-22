@@ -35,9 +35,8 @@ public partial class RadialMenuWindow : Window
     const double SliceGap = 5;
     const double SliceCorner = 11;
     const double PopOut = 5;          // 고른 조각이 바깥으로 밀려 나오는 거리
-    const double StackRadius = (SliceInner + SliceOuter) / 2 + 2; // 아이콘·이름·설명을 세로로 쌓을 때의 자리
-    const double RadialLabelRadius = 113; // 칸이 좁을 때: 이름은 넓은 바깥쪽,
-    const double RadialIconRadius = 80;   // 아이콘은 안쪽
+    const double LabelRadius = 113;   // 이름은 조각의 넓은 바깥쪽,
+    const double IconRadius = 80;     // 아이콘은 안쪽
 
     static readonly Duration Quick = TimeSpan.FromMilliseconds(160);
     static readonly FontFamily IconFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
@@ -63,13 +62,12 @@ public partial class RadialMenuWindow : Window
     string[] _files = [];
     IReadOnlyList<TargetFormat> _targets = [];
     int _hover = -1;
-    bool _radial; // 칸이 좁아 이름과 아이콘을 반지름 방향으로 놓았는지. 작은 설명은 가운데에 보여 준다
 
     /// <summary>파일들과 고른 형식. 드롭 처리가 끝난 뒤에 불린다.</summary>
     public event Action<string[], TargetFormat>? FormatChosen;
 
     /// <param name="Heat">마우스가 올라가면 보여 줄 열화상 띠. 고대비 모드에서는 없고 강조색으로 칠한다.</param>
-    sealed record Slice(Path Shape, UIElement? Heat, TranslateTransform Offset, Point Direction, TextBlock Icon, TextBlock Label, TextBlock? Hint);
+    sealed record Slice(Path Shape, UIElement? Heat, TranslateTransform Offset, Point Direction, TextBlock Icon, TextBlock Label);
 
     public RadialMenuWindow()
     {
@@ -250,8 +248,6 @@ public partial class RadialMenuWindow : Window
             s.Heat.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         s.Shape.Fill = on && p.Flesh is not null ? p.Flesh : p.Glass;
         s.Icon.Foreground = s.Label.Foreground = on ? p.OnFlesh : p.Ink;
-        if (s.Hint is not null)
-            s.Hint.Foreground = on ? p.OnFlesh : p.SubInk;
 
         var distance = on ? PopOut : 0;
         if (SystemParameters.ClientAreaAnimation)
@@ -271,7 +267,6 @@ public partial class RadialMenuWindow : Window
     {
         _sliceLayer.Children.Clear();
         _slices.Clear();
-        _radial = false;
 
         var n = _targets.Count;
         if (n == 0)
@@ -295,8 +290,7 @@ public partial class RadialMenuWindow : Window
         }
 
         var step = 2 * Math.PI / n;
-        var textWidth = Math.Min(70, 2 * Math.PI * 95 / n - 8);
-        _radial = !StackFits(step);
+        var labelSize = LabelSize(step);
         for (var i = 0; i < n; i++)
         {
             var target = _targets[i];
@@ -312,93 +306,54 @@ public partial class RadialMenuWindow : Window
                 StrokeThickness = 1,
             };
             group.Children.Add(shape);
-            var heat = _palette.Flesh is null ? Heat(n == 1, mid - step / 2, mid + step / 2, StackRadius) : null;
+            var heat = _palette.Flesh is null ? Heat(n == 1, mid - step / 2, mid + step / 2) : null;
             if (heat is not null)
                 group.Children.Add(heat);
 
-            var (icon, label, hint) = _radial ? RadialTexts(target, mid, step) : StackedTexts(target, mid, textWidth);
+            // 칸 수와 관계없이 이름은 바깥쪽, 아이콘은 안쪽. 작은 설명은 가리킬 때 가운데에 보여 준다 (UpdateCenter)
+            var icon = Text(IconOf(target), 14, FontWeights.Normal, 20);
+            icon.FontFamily = IconFont;
+            Place(icon, Polar(IconRadius, mid), -7);
             group.Children.Add(icon);
+
+            var label = Text(target.Label, labelSize, FontWeights.Bold, TextWidth(target.Label, labelSize) + 4);
+            Place(label, Polar(LabelRadius, mid), -0.7 * labelSize);
             group.Children.Add(label);
-            if (hint is not null)
-                group.Children.Add(hint);
 
             _sliceLayer.Children.Add(group);
             // 조각이 하나(고리 전체)면 밀어낼 방향이 없다
             var direction = n == 1 ? new Point(0, 0) : new Point(Math.Sin(mid), -Math.Cos(mid));
-            var slice = new Slice(shape, heat, offset, direction, icon, label, hint);
+            var slice = new Slice(shape, heat, offset, direction, icon, label);
             _slices.Add(slice);
             Paint(slice, false);
         }
     }
 
-    /// <summary>칸이 넉넉할 때: 아이콘, 이름, 작은 설명을 위에서 아래로 쌓는다.</summary>
-    (TextBlock Icon, TextBlock Label, TextBlock? Hint) StackedTexts(TargetFormat target, double mid, double width)
+    /// <summary>모든 이름이 조각 안에 들어가는 글자 크기. 칸이 아주 많을 때만 줄고, 모든 칸에 같은 크기를 쓴다.</summary>
+    double LabelSize(double step)
     {
-        var at = Polar(StackRadius, mid);
-        var hasHint = target.Hint is not null;
-        var icon = Text(IconOf(target), 17, FontWeights.Normal, width);
-        icon.FontFamily = IconFont;
-        Place(icon, at, hasHint ? -27 : -21);
-
-        var label = Text(target.Label, StackedLabelSize, FontWeights.Bold, width);
-        Place(label, at, hasHint ? -5 : 1);
-
-        TextBlock? hint = null;
-        if (hasHint)
-        {
-            hint = Text(target.Hint!, 9.5, FontWeights.Normal, width);
-            Place(hint, at, 11);
-        }
-        return (icon, label, hint);
-    }
-
-    /// <summary>칸이 좁을 때: 이름은 넓은 바깥쪽, 아이콘은 안쪽에 놓는다. 그래도 이름이 넘치면 글자를 줄인다.</summary>
-    (TextBlock Icon, TextBlock Label, TextBlock? Hint) RadialTexts(TargetFormat target, double mid, double step)
-    {
-        var icon = Text(IconOf(target), 14, FontWeights.Normal, 20);
-        icon.FontFamily = IconFont;
-        Place(icon, Polar(RadialIconRadius, mid), -7);
-
-        var at = Polar(RadialLabelRadius, mid);
         var size = 11.5;
-        while (size > 9 && !Fits(at, 0, TextWidth(target.Label, size, FontWeights.Bold), InkHeight(size), mid, step))
+        while (size > 9 && !LabelsFit(size, step))
             size -= 0.5;
-        var label = Text(target.Label, size, FontWeights.Bold, TextWidth(target.Label, size, FontWeights.Bold) + 4);
-        Place(label, at, -0.7 * size);
-        return (icon, label, null);
+        return size;
     }
 
-    double StackedLabelSize => _targets.Count > 9 ? 11.5 : 12.5;
-
-    /// <summary>모든 칸에서 세로로 쌓은 아이콘·이름·설명이 조각 안에 들어가는지. 실제 글꼴로 잰 폭을 쓴다.</summary>
-    bool StackFits(double step)
+    bool LabelsFit(double size, double step)
     {
-        // 글자 상자의 위쪽 끝에서 글자 획 가운데까지는 글자 크기의 0.7 배쯤이다 (PlaceCentered 와 같은 값)
         for (var i = 0; i < _targets.Count; i++)
         {
-            var target = _targets[i];
-            var mid = i * step;
-            var at = Polar(StackRadius, mid);
-            var hasHint = target.Hint is not null;
-            var size = StackedLabelSize;
-            if (!Fits(at, (hasHint ? -27 : -21) + 8.5, 15, 15, mid, step)
-                || !Fits(at, (hasHint ? -5 : 1) + 0.7 * size, TextWidth(target.Label, size, FontWeights.Bold), InkHeight(size), mid, step)
-                || (hasHint && !Fits(at, 11 + 0.7 * 9.5, TextWidth(target.Hint!, 9.5, FontWeights.Normal), InkHeight(9.5), mid, step)))
+            var at = Polar(LabelRadius, i * step);
+            // 높이는 위아래 여백을 뺀, 획이 실제로 차지하는 만큼
+            if (!RadialFit.BoxFits(at.X - Center, at.Y - Center, TextWidth(_targets[i].Label, size), 0.8 * size, i * step, step, SliceInner, SliceOuter, SliceGap))
                 return false;
         }
         return true;
     }
 
-    static bool Fits(Point at, double dy, double width, double height, double mid, double step) =>
-        RadialFit.BoxFits(at.X - Center, at.Y + dy - Center, width, height, mid, step, SliceInner, SliceOuter, SliceGap);
-
-    /// <summary>위아래 여백을 뺀, 획이 실제로 차지하는 높이.</summary>
-    static double InkHeight(double size) => 0.8 * size;
-
-    /// <summary>이 창의 글꼴로 그렸을 때의 글자 폭.</summary>
-    double TextWidth(string text, double size, FontWeight weight)
+    /// <summary>이 창의 글꼴로 그렸을 때의 이름 폭.</summary>
+    double TextWidth(string text, double size)
     {
-        var block = new TextBlock { Text = text, FontFamily = FontFamily, FontSize = size, FontWeight = weight };
+        var block = new TextBlock { Text = text, FontFamily = FontFamily, FontSize = size, FontWeight = FontWeights.Bold };
         TextOptions.SetTextFormattingMode(block, TextFormattingMode.Display);
         block.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         return block.DesiredSize.Width;
@@ -409,8 +364,7 @@ public partial class RadialMenuWindow : Window
         if (_hover >= 0 && _hover < _targets.Count)
         {
             _centerTitle.Text = _targets[_hover].Label;
-            // 좁은 칸에서 뺀 작은 설명을 여기서 보여 준다
-            _centerSub.Text = (_radial ? _targets[_hover].Hint : null) ?? "놓으면 변환";
+            _centerSub.Text = _targets[_hover].Hint ?? "놓으면 변환";
         }
         else if (_files.Length == 0)
         {
@@ -539,10 +493,10 @@ public partial class RadialMenuWindow : Window
     /// 마우스가 올라간 조각의 열화상. 조각 윤곽을 한 겹씩 안으로 민 띠를 겹쳐 칠하고 흐려서 잇는다.
     /// 조각 모양을 넘지 않도록 원래 조각으로 잘라 두고, 평소에는 숨겨 둔다.
     /// </summary>
-    static UIElement Heat(bool ring, double from, double to, double labelRadius)
+    static UIElement Heat(bool ring, double from, double to)
     {
         // 가장 깊이 들어갈 수 있는 거리: 조각 폭과 두께 중 좁은 쪽의 절반
-        var width = ring ? double.MaxValue : (to - from) * labelRadius - SliceGap;
+        var width = ring ? double.MaxValue : (to - from) * (SliceInner + SliceOuter) / 2 - SliceGap;
         var deepest = Math.Min(width, SliceOuter - SliceInner) / 2;
 
         var bands = new Canvas
