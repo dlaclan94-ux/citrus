@@ -29,8 +29,12 @@ internal static class DocumentConverter
 
     static readonly TimeSpan Limit = TimeSpan.FromMinutes(3);
 
-    public static Task ConvertAsync(string source, string output, CancellationToken cancel) =>
-        RunExclusiveAsync(() => { Convert(source, output); return 0; }, cancel);
+    // 글자가 깨진 PDF 를 다시 만드는 일은 이때까지만 한다. Limit 을 넘기면 이미 저장한 PDF 까지 잃는다
+    static readonly TimeSpan ReprintLimit = TimeSpan.FromSeconds(150);
+
+    /// <returns>PDF 는 만들었지만 사람이 확인해야 할 점. 없으면 null.</returns>
+    public static Task<string?> ConvertAsync(string source, string output, CancellationToken cancel) =>
+        RunExclusiveAsync(() => Convert(source, output), cancel);
 
     /// <summary>슬라이드마다 그림 한 장 ("발표 1장.jpg" …). 300dpi, 긴 변 10,000px 까지.</summary>
     public static Task<IReadOnlyList<string>> SlidesAsync(string source, string extension, CancellationToken cancel) =>
@@ -63,13 +67,12 @@ internal static class DocumentConverter
         }
     }
 
-    static void Convert(string source, string output)
+    static string? Convert(string source, string output)
     {
         switch (FormatCatalog.NormalizeExtension(Path.GetExtension(source)))
         {
             case ".hwp" or ".hwpx":
-                Hancom(source, output);
-                break;
+                return Hancom(source, output);
             case ".doc" or ".docx":
                 Word(source, output, text: null);
                 break;
@@ -86,22 +89,24 @@ internal static class DocumentConverter
             default:
                 throw new ArgumentException($"PDF 로 만들 수 없는 문서입니다: {source}", nameof(source));
         }
+        return null;
     }
 
     /// <summary>
     /// 한글의 "PDF로 저장" 으로 만든다. 한글은 PDF 로 저장하다가 스스로 꺼지는 일이 잦은데(HNCE2PTP.dll),
     /// 같은 파일도 다시 하면 되는 경우가 많아 꺼졌을 때는 새 한글로 한 번 더 한다.
     /// </summary>
-    static void Hancom(string source, string output)
+    static string? Hancom(string source, string output)
     {
+        var clock = Stopwatch.StartNew();
         try
         {
-            HancomOnce(source, output);
+            return HancomOnce(source, output, clock);
         }
         catch (COMException ex) when (HancomCrashed(ex))
         {
             AppLog.Write($"한글이 변환 중 꺼져 한 번 더 합니다: {source} ({ex.Message})");
-            HancomOnce(source, output);
+            return HancomOnce(source, output, clock);
         }
     }
 
@@ -109,7 +114,7 @@ internal static class DocumentConverter
     static bool HancomCrashed(COMException ex) =>
         ex.HResult is unchecked((int)0x800706BA) or unchecked((int)0x80010108) or unchecked((int)0x800706BE);
 
-    static void HancomOnce(string source, string output)
+    static string? HancomOnce(string source, string output, Stopwatch clock)
     {
         dynamic hwp = Create("HWPFrame.HwpObject", "한글");
         try
@@ -119,7 +124,8 @@ internal static class DocumentConverter
             if (!(bool)hwp.Open(source, "", "forceopen:true;versionwarning:false;suspendpassword:true"))
                 throw new InvalidOperationException("한글이 문서를 열지 못했습니다 (암호가 걸렸거나 손상된 문서일 수 있음)");
             if (!(bool)hwp.SaveAs(output, "PDF", ""))
-                throw new InvalidOperationException("한글이 PDF 로 저장하지 못했습니다");
+                throw new InvalidOperationException("한글이 PDF 로 저장하지 못했습니다 (배포용 문서처럼 저장이 막힌 문서일 수 있음)");
+            return RepairFonts(hwp, output, clock);
         }
         finally
         {
@@ -133,6 +139,96 @@ internal static class DocumentConverter
                 // 이미 꺼진 한글에는 닫으라고 할 수 없다. 원래 오류를 가리지 않도록 넘긴다
             }
             Release(hwp);
+        }
+    }
+
+    const string PdfPrinter = "Microsoft Print to PDF";
+
+    /// <summary>
+    /// 한글은 OTF 글꼴(Pretendard 등)을 PDF 에 잘못 넣어 글자가 깨진다. 그런 PDF 만 Windows 의 PDF 프린터로 다시 만든다.
+    /// 모두 인쇄로 만들지 않는 까닭: 정상이던 문서에서 복사·검색되는 글자가 줄거나 쪽 수가 달라질 수 있다.
+    /// </summary>
+    /// <returns>고치지 못했으면 알릴 말. 이때 output 은 처음 저장한 그대로다.</returns>
+    static string? RepairFonts(dynamic hwp, string output, Stopwatch clock)
+    {
+        PdfFontReport saved;
+        try
+        {
+            saved = PdfFontCheck.Inspect(output);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            AppLog.Write($"PDF 글꼴을 검사하지 못했습니다: {output} ({ex.Message})");
+            return null;
+        }
+        if (saved.BrokenFonts.Count == 0)
+            return null;
+
+        var fonts = string.Join(", ", saved.BrokenFonts);
+        var printed = Path.Combine(Path.GetTempPath(), $"citrus-{Guid.NewGuid():N}.pdf");
+        try
+        {
+            PrintToPdf(hwp, printed, clock);
+            var again = PdfFontCheck.Inspect(printed);
+            if (again.BrokenFonts.Count > 0)
+                throw new InvalidOperationException("다시 만든 PDF 도 글꼴이 깨져 있습니다");
+            // 한 장에 여러 쪽을 모아 찍게 저장된 문서는 저장한 PDF 의 쪽 수가 문서보다 적다
+            int pages = hwp.PageCount;
+            if (again.Pages != saved.Pages && again.Pages != pages)
+                throw new InvalidOperationException($"다시 만든 PDF 의 쪽 수가 다릅니다 ({again.Pages}쪽, 문서 {pages}쪽)");
+            File.Copy(printed, output, overwrite: true);
+            AppLog.Write($"글자가 깨지는 글꼴({fonts})이 있어 인쇄 방식으로 다시 만들었습니다: {output}");
+            return null;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            AppLog.Write($"글꼴({fonts})이 깨진 PDF 를 다시 만들지 못했습니다: {output} ({ex.Message})");
+            return $"글꼴({fonts}) 때문에 PDF 의 글자가 깨져 보일 수 있습니다";
+        }
+        finally
+        {
+            ConversionService.TryDelete(printed);
+        }
+    }
+
+    static void PrintToPdf(dynamic hwp, string path, Stopwatch clock)
+    {
+        if (!System.Drawing.Printing.PrinterSettings.InstalledPrinters.Cast<string>().Contains(PdfPrinter))
+            throw new InvalidOperationException($"{PdfPrinter} 프린터가 없습니다");
+
+        dynamic action = hwp.CreateAction("Print");
+        dynamic options = action.CreateSet();
+        action.GetDefault(options);
+        options.SetItem("PrintMethod", 0); // 0 = 모아 찍기 없이 한 장에 한 쪽
+        options.SetItem("PrinterName", PdfPrinter);
+        options.SetItem("FileName", path);
+        options.SetItem("PrintToFile", 1);
+        action.Execute(options);
+
+        // 인쇄는 Execute 가 끝난 뒤에도 뒤에서 이어진다
+        while (!IsFinishedPdf(path))
+        {
+            if (clock.Elapsed > ReprintLimit)
+                throw new TimeoutException("인쇄가 제때 끝나지 않았습니다");
+            Thread.Sleep(200);
+        }
+    }
+
+    /// <summary>프린터가 파일을 놓았고 PDF 끝 표시(%%EOF)까지 썼는지.</summary>
+    static bool IsFinishedPdf(string path)
+    {
+        try
+        {
+            // 쓰는 쪽이 아직 열어 두고 있으면 FileShare.Read 로는 열리지 않는다
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var tail = new byte[(int)Math.Min(1024, file.Length)];
+            file.Seek(-tail.Length, SeekOrigin.End);
+            file.ReadExactly(tail);
+            return tail.AsSpan().IndexOf("%%EOF"u8) >= 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
         }
     }
 
