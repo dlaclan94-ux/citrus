@@ -192,6 +192,19 @@ internal static class DocumentConverter
         {
             foreach (var attempt in attempts)
                 ConversionService.TryDelete(attempt);
+            if (attempts.Count > 1 || attempts.Exists(File.Exists))
+                _ = DeleteLatePrintsAsync(attempts);
+        }
+    }
+
+    /// <summary>쓰지 않은 인쇄가 뒤늦게 끝나면 문서 내용이 담긴 임시 파일이 남으므로, 몇 분 동안 뒤에서 지켜보며 지운다.</summary>
+    static async Task DeleteLatePrintsAsync(IReadOnlyList<string> files)
+    {
+        for (var i = 0; i < 30; i++)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            foreach (var file in files)
+                ConversionService.TryDelete(file);
         }
     }
 
