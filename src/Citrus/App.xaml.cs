@@ -29,7 +29,9 @@ public partial class App : Application
         _singleInstance = new Mutex(true, @"Local\Citrus.SingleInstance", out var firstInstance);
         if (!firstInstance)
         {
-            MessageBox.Show("시트러스가 이미 실행 중입니다. 알림 영역의 귤 아이콘을 확인하세요.", "Citrus");
+            // 감시 예약 작업(Citrus Watchdog)은 5분마다 --quiet 로 부르므로 안내 창 없이 끝낸다
+            if (!e.Args.Contains("--quiet"))
+                MessageBox.Show("시트러스가 이미 실행 중입니다. 알림 영역의 귤 아이콘을 확인하세요.", "Citrus");
             Shutdown();
             return;
         }
