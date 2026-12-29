@@ -6,4 +6,11 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- 6.2.4 로 고정: 6.5.0 부터 라이선스가 MIT 에서 AGPL-3.0 으로 바뀌었다 -->
+    <PackageReference Include="PDFsharp" Version="6.2.4" />
+    <!-- PDFsharp 가 끌어오는 8.0.1 에 알려진 취약점이 있어 고친 판으로 올린다 -->
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.16" />
+  </ItemGroup>
+
 </Project>

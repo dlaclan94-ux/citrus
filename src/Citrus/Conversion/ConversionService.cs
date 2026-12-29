@@ -19,7 +19,8 @@ internal enum FileOutcome
 
 /// <param name="Output">만든 파일 (여러 개면 첫 번째)</param>
 /// <param name="Made">만든 파일 수. PDF → 그림은 쪽 수만큼.</param>
-internal sealed record FileResult(string Source, string? Output, FileOutcome Outcome, string? Error = null, int Made = 1);
+/// <param name="Warning">만들기는 했지만 사람이 확인해야 할 점</param>
+internal sealed record FileResult(string Source, string? Output, FileOutcome Outcome, string? Error = null, int Made = 1, string? Warning = null);
 
 internal sealed record BatchResult(TargetFormat Target, IReadOnlyList<FileResult> Files)
 {
@@ -179,13 +180,14 @@ internal sealed class ConversionService
             cancel.ThrowIfCancellationRequested();
             output = OutputPaths.Reserve(source, target.Extension);
 
+            string? warning = null;
             switch (target.Engine)
             {
                 case ConversionEngine.Magick:
                     await Task.Run(() => ImageConverter.Convert(source, output, target.Id));
                     break;
                 case ConversionEngine.Document:
-                    await DocumentConverter.ConvertAsync(source, output, cancel);
+                    warning = await DocumentConverter.ConvertAsync(source, output, cancel);
                     break;
                 case ConversionEngine.Subtitle:
                     SubtitleConverter.ConvertFile(source, output, target.Id);
@@ -199,7 +201,7 @@ internal sealed class ConversionService
                 throw new InvalidOperationException("결과 파일이 비어 있습니다.");
 
             AppLog.Write($"변환: {source} → {output}");
-            return new FileResult(source, output, FileOutcome.Converted);
+            return new FileResult(source, output, FileOutcome.Converted, Warning: warning);
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested)
         {
