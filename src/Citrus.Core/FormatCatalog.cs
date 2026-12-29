@@ -46,9 +46,9 @@ public enum ConversionEngine
 }
 
 /// <param name="Id">형식 식별자. 원형 메뉴에서 고른 칸을 파일마다 다시 찾을 때 쓴다.</param>
-/// <param name="Label">원형 메뉴에 크게 쓰는 이름</param>
+/// <param name="Label">원형 메뉴 조각에 쓰는 이름</param>
 /// <param name="Extension">점을 포함한 소문자 확장자</param>
-/// <param name="Hint">이름 아래 작은 설명 (예: "소리만")</param>
+/// <param name="Hint">조각을 가리킬 때 가운데에 나오는 작은 설명 (예: "소리만")</param>
 public sealed record TargetFormat(string Id, string Label, string Extension, ConversionEngine Engine, string? Hint = null);
 
 /// <summary>어떤 파일을 어떤 형식으로 바꿀 수 있는지 정한다.</summary>
